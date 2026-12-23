@@ -4,6 +4,8 @@ import { build } from 'esbuild';
 
 const source = 'floating-video-controls.user.ts';
 const header = readFileSync(source, 'utf8').match(/^\/\/ ==UserScript==[\s\S]*?^\/\/ ==\/UserScript==$/m)[0];
+// Comments are stripped from the bundle, and this one has to travel with every copy.
+const notices = readFileSync('THIRD_PARTY_NOTICES', 'utf8').trim();
 const field = (name) => header.match(new RegExp(`^// @${name}\\s+(.+)$`, 'm'))[1];
 
 await build({
@@ -12,7 +14,7 @@ await build({
   bundle: true,
   target: 'chrome125',
   legalComments: 'none',
-  banner: { js: header },
+  banner: { js: `${header}\n\n/*\n${notices}\n*/` },
 });
 
 const manifest = {

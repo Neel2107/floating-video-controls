@@ -60,10 +60,6 @@ npm run build
 
 Everything is in `floating-video-controls.user.ts`. The build writes `dist/`, which is committed because the install links point at it. Raise `@version` with each release, or userscript managers won't pick up the update.
 
-## Credits
-
-The bar's glide uses the spring from [Blood](https://github.com/anomalyco/blood), used under its [MIT license](THIRD_PARTY_NOTICES).
-
 ## License
 
 [MIT](LICENSE)
