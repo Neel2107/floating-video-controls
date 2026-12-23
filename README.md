@@ -72,6 +72,6 @@ Everything is in `floating-video-controls.user.ts`. The build writes `dist/`, wh
 
 ## Try it here
 
-Once it's installed, reload this page and play with this one. Without it, the browser's own controls cover the text at the bottom.
+Once it's installed, reload this page. Something is written at the bottom of this video: play it, then drag the bar out of the way to read it.
 
 https://github.com/user-attachments/assets/dada4c5c-309d-4179-b16e-6004e688468a
