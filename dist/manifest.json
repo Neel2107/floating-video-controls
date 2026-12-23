@@ -1,7 +1,7 @@
 {
   "manifest_version": 3,
   "name": "Floating video controls",
-  "version": "1.5",
+  "version": "1.5.1",
   "description": "Replaces Chromium's built-in video controls with a small Safari-style bar you can drag anywhere on the video",
   "homepage_url": "https://github.com/Neel2107/floating-video-controls",
   "minimum_chrome_version": "125",

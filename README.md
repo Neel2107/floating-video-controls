@@ -69,3 +69,9 @@ Everything is in `floating-video-controls.user.ts`. The build writes `dist/`, wh
 ## License
 
 [MIT](LICENSE)
+
+## Try it here
+
+Once it's installed, reload this page and play with this one. Without it, the browser's own controls cover the text at the bottom.
+
+https://github.com/user-attachments/assets/dada4c5c-309d-4179-b16e-6004e688468a

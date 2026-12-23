@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         floating-video-controls
 // @namespace    https://github.com/Neel2107/floating-video-controls
-// @version      1.5
+// @version      1.5.1
 // @description  Replaces Chromium's built-in video controls with a small Safari-style bar you can drag anywhere on the video
 // @match        http://*/*
 // @match        https://*/*
@@ -45,6 +45,8 @@ const DOCK_THROW_SPEED = 600;
 const UNDOCK_PX = 64;
 /** Gap between the timeline and the ends of the bar while seeking. */
 const SEEK_INSET = 14;
+/** A button fades out within this much of the growing timeline reaching it. */
+const LINE_FADE_PX = 5;
 const SPEEDS = [1, 1.5, 2, 0.5];
 /** Pressing the picture this long fast-forwards until release; sliding right goes from the first speed to the last. */
 const HOLD_MS = 300;
@@ -104,6 +106,7 @@ pageSheet.replaceSync(`
   video[${MARK}]::-webkit-media-controls { display: none !important; }
   ${TAG} {
     all: initial !important;
+    direction: ltr !important;
     position: absolute !important;
     inset: auto !important;
     top: anchor(top, 0px) !important;
@@ -138,6 +141,11 @@ barSheet.replaceSync(`
     left: calc(var(--x) * 100%);
     top: calc(var(--y) * 100%);
     translate: calc(var(--x) * -100%) calc(var(--y) * -100%);
+    /* The glide still to go. Clamped here, not in script, so it holds while the bar is changing size. */
+    transform: translate(
+      clamp(var(--x) * (100% - 100cqw), var(--dx, 0px), (1 - var(--x)) * (100cqw - 100%)),
+      clamp(var(--y) * (100% - 100cqh), var(--dy, 0px), (1 - var(--y)) * (100cqh - 100%))
+    );
     width: min(100%, ${BAR_WIDTH}px);
     height: ${BAR_HEIGHT}px;
     color: #fff;
@@ -182,22 +190,26 @@ barSheet.replaceSync(`
   }
   .dragging .glass { scale: 1.02; box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22), 0 8px 24px rgb(0 0 0 / .4); }
   /* Parts step aside instead of vanishing: docked keeps only play, seeking only the timeline, tucked nothing. */
-  .glass > * { transition: opacity .2s, scale .3s var(--ease), filter .2s, visibility .2s; }
+  /* What leaves goes quickly and what arrives waits for it, so the two never show on top of each other. */
+  .glass > * { transition: opacity .2s .08s, scale .3s var(--ease), filter .2s, visibility .2s; }
   .loading .play:not([data-grip]) { opacity: .5; }
-  .docked .glass > :not(.play, .ring, .mini, .chip), .seeking .glass > :not(.timeline), .speeding .glass > :not(.chip), .tucked .glass > :not(.mini) {
+  .docked .glass > :not(.play, .ring, .mini, .chip), .speeding .glass > :not(.chip), .tucked .glass > :not(.mini) {
     opacity: 0;
     scale: .8;
     filter: blur(2px);
     visibility: hidden;
+    transition: opacity .1s, scale .3s var(--ease), filter .1s, visibility .1s;
   }
   .mini { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(to right, #fff var(--p), rgb(255 255 255 / .5) var(--p) var(--loaded), rgb(255 255 255 / .24) var(--loaded)); }
   .docked .mini { background: linear-gradient(to top, #fff var(--p), rgb(255 255 255 / .5) var(--p) var(--loaded), rgb(255 255 255 / .24) var(--loaded)); }
-  .tucked .mini { opacity: .9; }
+  /* Only while the bar is thin: any earlier or later it would be a white slab. */
+  .glass > .mini { transition: opacity .04s; }
+  .tucked .glass > .mini { opacity: .9; transition: opacity .15s .16s; }
   .ring { position: absolute; inset: 0; pointer-events: none; width: 36px; height: 36px; fill: none; stroke: #fff; stroke-width: 2; rotate: -90deg; opacity: 0; }
   .docked .ring { opacity: 1; }
   .tucked .ring { opacity: 0; }
-  .chip { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; opacity: 0; scale: .8; pointer-events: none; }
-  .speeding .chip { opacity: 1; scale: 1; }
+  .chip { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; opacity: 0; scale: .8; pointer-events: none; transition: opacity .08s, scale .3s var(--ease); }
+  .speeding .chip { opacity: 1; scale: 1; transition: opacity .2s .08s, scale .3s var(--ease); }
   .chip svg { width: 26px; height: 10px; fill: #fff; }
   /* While the video waits for data, a soft light runs along the part still to play. */
   .light { position: absolute; inset: 0 0 0 var(--p); overflow: hidden; border-radius: inherit; opacity: 0; transition: opacity .25s; }
@@ -446,10 +458,12 @@ function createControls(video: HTMLVideoElement) {
   let trail: { x: number; y: number; t: number }[] = [];
   let pendingSeek: number | null = null;
   // `grow` runs from 0 to 1 as the timeline takes over the bar; x values are px from the timeline's normal left end.
-  let scrub: { pointer: number; pressX: number; pressValue: number; min: number; max: number; resume: boolean } | null = null;
+  let scrub: { pointer: number; pressX: number; pressValue: number; resume: boolean } | null = null;
   let scrubX = 0;
   let grow = { x: 0, v: 0 };
   let seekFrame = 0;
+  // The parts beside the timeline, while the line grows over them.
+  let neighbours: HTMLElement[] = [];
   let lastShown: readonly (string | number)[] = [];
   let hold: { pointer: number; startX: number; timer: number; before: { rate: number; paused: boolean } | null } | null = null;
   let arrowAnimations: Animation[] = [];
@@ -533,7 +547,8 @@ function createControls(video: HTMLVideoElement) {
   function place(next: Position) {
     cancelAnimationFrame(springFrame);
     offset = { x: 0, y: 0, vx: 0, vy: 0 };
-    bar.style.transform = '';
+    bar.style.removeProperty('--dx');
+    bar.style.removeProperty('--dy');
     rest(next);
   }
 
@@ -554,11 +569,8 @@ function createControls(video: HTMLVideoElement) {
       offset = { x: nx.x, y: ny.x, vx: nx.v, vy: ny.v };
       const moving = Math.hypot(offset.x, offset.y) > 0.1 || Math.hypot(offset.vx, offset.vy) > 5;
       if (!moving) return place(at);
-      // The bar can be changing size as it glides, so hold it inside the video.
-      const room = free();
-      const x = clamp(offset.x, -at.x * room.x, (1 - at.x) * room.x);
-      const y = clamp(offset.y, -at.y * room.y, (1 - at.y) * room.y);
-      bar.style.transform = `translate(${x}px, ${y}px)`;
+      bar.style.setProperty('--dx', `${offset.x}px`);
+      bar.style.setProperty('--dy', `${offset.y}px`);
       springFrame = requestAnimationFrame(step);
     };
     step(last);
@@ -680,18 +692,23 @@ function createControls(video: HTMLVideoElement) {
 
   scrubber.addEventListener('input', () => seek(Number(scrubber.value) * video.duration));
 
+  /** Puts the timeline and the parts beside it back to normal. */
+  function restLine() {
+    cancelAnimationFrame(seekFrame);
+    seekFrame = 0;
+    grow = { x: 0, v: 0 };
+    line.style.left = line.style.width = '';
+    for (const el of neighbours) el.style.opacity = el.style.scale = el.style.transition = '';
+    neighbours = [];
+    renderTime();
+  }
+
   function growLine(now: number, last: number) {
     const dt = clamp((now - last) / 1000, 0, 1 / 30);
     const target = scrub ? 1 : 0;
     const next = reducedMotion.matches ? { x: 0, v: 0 } : springStep(grow.x - target, grow.v, dt);
     grow = { x: clamp(next.x + target), v: next.v };
-    if (!scrub && grow.x < 0.002) {
-      grow = { x: 0, v: 0 };
-      seekFrame = 0;
-      line.style.left = line.style.width = '';
-      renderTime();
-      return;
-    }
+    if (!scrub && grow.x < 0.002) return restLine();
     const slot = timeline.clientWidth;
     const before = timeline.offsetLeft - SEEK_INSET;
     const after = glass.clientWidth - SEEK_INSET - timeline.offsetLeft - slot;
@@ -703,16 +720,28 @@ function createControls(video: HTMLVideoElement) {
     line.style.left = `${left}px`;
     line.style.width = `${width}px`;
     lineFill.style.width = thumb.style.left = `${filled}px`;
-    bubble.style.left = `${timeline.offsetLeft + left + filled}px`;
+    // Each part gives way just as the line reaches it, and comes back once the line has left it.
+    const lineStart = timeline.offsetLeft + left;
+    const covered = neighbours.map((el) =>
+      el.offsetLeft < timeline.offsetLeft ? el.offsetLeft + el.offsetWidth - lineStart : lineStart + width - el.offsetLeft,
+    );
+    neighbours.forEach((el, i) => {
+      const shown = clamp(1 - covered[i] / LINE_FADE_PX);
+      el.style.opacity = String(shown);
+      el.style.scale = String(0.8 + 0.2 * shown);
+    });
+    bubble.style.left = `${lineStart + filled}px`;
     seekFrame = requestAnimationFrame((time) => growLine(time, now));
   }
 
   function scrubTo(event: PointerEvent) {
     if (!scrub) return;
-    scrubX = clamp(event.clientX - timeline.getBoundingClientRect().left, scrub.min, scrub.max);
+    const min = SEEK_INSET - timeline.offsetLeft;
+    const max = min + glass.clientWidth - 2 * SEEK_INSET;
+    scrubX = clamp(event.clientX - timeline.getBoundingClientRect().left, min, max);
     // The line gets longer after the press. Stretching each side of the press separately keeps the time under the
     // pointer from jumping, and still reaches both ends.
-    const { pressX, pressValue, min, max } = scrub;
+    const { pressX, pressValue } = scrub;
     const value =
       scrubX < pressX
         ? (pressValue * (scrubX - min)) / (pressX - min)
@@ -722,7 +751,7 @@ function createControls(video: HTMLVideoElement) {
   }
 
   scrubber.addEventListener('pointerdown', (event) => {
-    if (event.button !== 0 || scrubber.disabled) return;
+    if (event.button !== 0 || scrubber.disabled || at.side) return;
     event.preventDefault();
     const slot = timeline.clientWidth;
     const pressX = clamp(event.clientX - timeline.getBoundingClientRect().left, 0, slot);
@@ -730,10 +759,12 @@ function createControls(video: HTMLVideoElement) {
       pointer: event.pointerId,
       pressX,
       pressValue: slot ? pressX / slot : 0,
-      min: SEEK_INSET - timeline.offsetLeft,
-      max: glass.clientWidth - SEEK_INSET - timeline.offsetLeft,
       resume: !video.paused,
     };
+    if (!neighbours.length) {
+      neighbours = [...glass.children].filter((el): el is HTMLElement => el instanceof HTMLElement && el !== timeline && el !== mini && el !== chip);
+      for (const el of neighbours) el.style.transition = 'none';
+    }
     video.pause();
     scrubber.setPointerCapture(event.pointerId);
     bubble.classList.toggle('below', bar.offsetTop + bar.getBoundingClientRect().height * -at.y < 30);
@@ -786,6 +817,7 @@ function createControls(video: HTMLVideoElement) {
       drag.fromX = at.x * room.x + offset.x;
       drag.fromY = at.y * room.y + offset.y;
       drag.moving = true;
+      if (seekFrame) restLine();
       bar.setPointerCapture(event.pointerId);
       bar.classList.add('dragging');
       place(toPosition(drag.fromX, drag.fromY, at.side));
