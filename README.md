@@ -2,7 +2,7 @@
 
 Chromium draws its video controls, and a dark gradient, over the bottom of the picture. This replaces them with a small glass bar you can move out of the way.
 
-![The bar being dragged, seeking, fast-forwarding, docking to the side and tucking away](docs/demo.gif)
+![The bar being dragged, seeking, fast-forwarding, docking to the side and tucking away](docs/demo.webp)
 
 It works on every site that uses the browser's own player, such as videos in GitHub issues and pull requests. Sites with their own player, like YouTube, are left alone.
 
