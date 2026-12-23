@@ -62,7 +62,7 @@ Everything is in `floating-video-controls.user.ts`. The build writes `dist/`, wh
 
 ## Credits
 
-The bar's glide uses the spring from [Blood](https://github.com/anomalyco/blood) (MIT).
+The bar's glide uses the spring from [Blood](https://github.com/anomalyco/blood), used under its [MIT license](THIRD_PARTY_NOTICES).
 
 ## License
 
