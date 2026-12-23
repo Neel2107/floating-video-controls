@@ -1,0 +1,14 @@
+{
+  "name": "floating-video-controls",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc --noEmit --strict --target esnext --module esnext --lib esnext,dom,dom.iterable floating-video-controls.user.ts"
+  },
+  "devDependencies": {
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}
