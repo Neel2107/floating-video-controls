@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         floating-video-controls
 // @namespace    https://github.com/Neel2107/floating-video-controls
-// @version      1.4.1
+// @version      1.5
 // @description  Replaces Chromium's built-in video controls with a small Safari-style bar you can drag anywhere on the video
 // @match        http://*/*
 // @match        https://*/*
@@ -26,6 +26,8 @@ const IDLE_MS = 2000;
 /** Longer while the pointer rests on the bar itself, so the grip stays long enough to grab. */
 const BAR_IDLE_MS = 4000;
 const LEAVE_MS = 200;
+/** Waiting for video this long shows the loading light, so a brief hiccup never flashes. */
+const LOADING_MS = 300;
 /** Resting on play/pause this long turns its icon into a drag grip. A click still plays or pauses. */
 const GRIP_MS = 700;
 const DRAG_THRESHOLD = 4;
@@ -76,6 +78,9 @@ function savePosition(position: Position) {
 }
 
 let position = loadPosition();
+
+/** Rounds a share of the timeline to steps of about half a pixel. */
+const toStep = (share: number) => Math.round(share * BAR_WIDTH) / BAR_WIDTH;
 
 /** One step of a critically damped spring heading for 0. From Blood's site/Spring.tsx (MIT, anomalyco/blood). */
 function springStep(x: number, v: number, dt: number) {
@@ -161,7 +166,7 @@ barSheet.replaceSync(`
     gap: 2px;
     overflow: hidden;
     border-radius: 18px;
-    background: rgb(28 28 30 / .55);
+    background: rgb(20 20 22 / .74);
     backdrop-filter: blur(20px) saturate(1.8);
     box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22), 0 0 0 rgb(0 0 0 / 0);
     opacity: 0;
@@ -178,14 +183,15 @@ barSheet.replaceSync(`
   .dragging .glass { scale: 1.02; box-shadow: inset 0 0 0 .5px rgb(255 255 255 / .22), 0 8px 24px rgb(0 0 0 / .4); }
   /* Parts step aside instead of vanishing: docked keeps only play, seeking only the timeline, tucked nothing. */
   .glass > * { transition: opacity .2s, scale .3s var(--ease), filter .2s, visibility .2s; }
+  .loading .play:not([data-grip]) { opacity: .5; }
   .docked .glass > :not(.play, .ring, .mini, .chip), .seeking .glass > :not(.timeline), .speeding .glass > :not(.chip), .tucked .glass > :not(.mini) {
     opacity: 0;
     scale: .8;
     filter: blur(2px);
     visibility: hidden;
   }
-  .mini { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(to right, #fff var(--p), rgb(255 255 255 / .3) var(--p)); }
-  .docked .mini { background: linear-gradient(to top, #fff var(--p), rgb(255 255 255 / .3) var(--p)); }
+  .mini { position: absolute; inset: 0; opacity: 0; pointer-events: none; background: linear-gradient(to right, #fff var(--p), rgb(255 255 255 / .5) var(--p) var(--loaded), rgb(255 255 255 / .24) var(--loaded)); }
+  .docked .mini { background: linear-gradient(to top, #fff var(--p), rgb(255 255 255 / .5) var(--p) var(--loaded), rgb(255 255 255 / .24) var(--loaded)); }
   .tucked .mini { opacity: .9; }
   .ring { position: absolute; inset: 0; pointer-events: none; width: 36px; height: 36px; fill: none; stroke: #fff; stroke-width: 2; rotate: -90deg; opacity: 0; }
   .docked .ring { opacity: 1; }
@@ -193,10 +199,27 @@ barSheet.replaceSync(`
   .chip { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; gap: 7px; font-size: 14px; opacity: 0; scale: .8; pointer-events: none; }
   .speeding .chip { opacity: 1; scale: 1; }
   .chip svg { width: 26px; height: 10px; fill: #fff; }
+  /* While the video waits for data, a soft light runs along the part still to play. */
+  .light { position: absolute; inset: 0 0 0 var(--p); overflow: hidden; border-radius: inherit; opacity: 0; transition: opacity .25s; }
+  .light::before {
+    content: '';
+    position: absolute;
+    inset: 0 60% 0 0;
+    background: linear-gradient(to right, transparent, rgb(255 255 255 / .8), transparent);
+    animation: light 1.35s linear infinite paused;
+  }
+  .docked .light { inset: 0 0 var(--p) 0; }
+  .docked .light::before { inset: 60% 0 0 0; background: linear-gradient(to top, transparent, rgb(255 255 255 / .8), transparent); animation-name: light-up; }
+  .ring .comet { opacity: 0; stroke-dasharray: .1 1; animation: comet 1.35s linear infinite paused; }
+  .loading .light { opacity: 1; }
+  .loading .light::before, .loading .comet { animation-play-state: running; }
+  @keyframes light { from { transform: translateX(-100%); } to { transform: translateX(250%); } }
+  @keyframes light-up { from { transform: translateY(100%); } to { transform: translateY(-250%); } }
+  @keyframes comet { from { stroke-dashoffset: calc(var(--played) * -1); opacity: 0; } 25%, 75% { opacity: .8; } to { stroke-dashoffset: -1; opacity: 0; } }
   .timeline { position: relative; flex: 1; min-width: 0; height: 28px; }
-  .line { position: absolute; left: 0; width: 100%; top: 50%; height: 4px; translate: 0 -50%; border-radius: 5px; background: rgb(255 255 255 / .3); pointer-events: none; transition: height .3s var(--ease); }
+  .line { position: absolute; left: 0; width: 100%; top: 50%; height: 4px; translate: 0 -50%; border-radius: 5px; background: linear-gradient(to right, rgb(255 255 255 / .5) var(--loaded), rgb(255 255 255 / .24) var(--loaded)); pointer-events: none; transition: height .3s var(--ease); }
   .seeking .line { height: 10px; overflow: hidden; }
-  .line-fill { height: 100%; width: 0; border-radius: inherit; background: #fff; }
+  .line-fill { position: relative; height: 100%; width: 0; border-radius: inherit; background: #fff; }
   .thumb { position: absolute; left: 0; top: 50%; width: 10px; height: 10px; margin: -5px; border-radius: 50%; background: #fff; transition: scale .25s var(--ease); }
   .timeline:hover .thumb { scale: 1.2; }
   .seeking .thumb { scale: 0; }
@@ -279,7 +302,10 @@ barSheet.replaceSync(`
   input:active::-webkit-slider-thumb { scale: 1.35; }
   @container (max-width: 330px) { .speed, .pip, .remaining, .volume { display: none; } }
   @container (max-width: 210px) { .elapsed, .sound { display: none; } }
-  @media (prefers-reduced-motion: reduce) { *, input::-webkit-slider-thumb { transition: none !important; } }
+  @media (prefers-reduced-motion: reduce) { *, input::-webkit-slider-thumb { transition: none !important; }
+    .light::before { inset: 0; background: rgb(255 255 255 / .35); }
+    .light::before, .comet { animation: none !important; }
+  }
 `);
 
 const ICONS = {
@@ -333,9 +359,13 @@ function ringIcon() {
   const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
   svg.setAttribute('viewBox', '0 0 36 36');
   svg.setAttribute('class', 'ring');
-  const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
-  for (const [name, value] of Object.entries({ cx: 18, cy: 18, r: 16.5, pathLength: 1 })) circle.setAttribute(name, String(value));
-  svg.append(circle);
+  for (const className of ['played', 'comet']) {
+    const circle = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
+    for (const [name, value] of Object.entries({ class: className, cx: 18, cy: 18, r: 16.5, pathLength: 1 })) {
+      circle.setAttribute(name, String(value));
+    }
+    svg.append(circle);
+  }
   return svg;
 }
 
@@ -405,6 +435,7 @@ function createControls(video: HTMLVideoElement) {
 
   let hideTimer = 0;
   let gripTimer = 0;
+  let loadingTimer = 0;
   let frame = 0;
   let started = video.currentTime > 0 || !video.paused;
   let drag: { pointer: number; startX: number; startY: number; fromX: number; fromY: number; moving: boolean } | null = null;
@@ -419,6 +450,7 @@ function createControls(video: HTMLVideoElement) {
   let scrubX = 0;
   let grow = { x: 0, v: 0 };
   let seekFrame = 0;
+  let lastShown: readonly (string | number)[] = [];
   let hold: { pointer: number; startX: number; timer: number; before: { rate: number; paused: boolean } | null } | null = null;
   let arrowAnimations: Animation[] = [];
 
@@ -458,9 +490,9 @@ function createControls(video: HTMLVideoElement) {
   );
   const lineFill = element('div', 'line-fill');
   const thumb = element('div', 'thumb');
-  const line = element('div', 'line', lineFill, thumb);
+  const line = element('div', 'line', element('div', 'light'), lineFill, thumb);
   const timeline = element('div', 'timeline', line, scrubber);
-  const mini = element('div', 'mini');
+  const mini = element('div', 'mini', element('div', 'light'));
   const ring = ringIcon();
   const chipSpeed = element('span', '', '');
   const arrows = arrowsIcon();
@@ -532,18 +564,34 @@ function createControls(video: HTMLVideoElement) {
     step(last);
   }
 
+  /** Where the loaded stretch around `now` ends. */
+  function loadedUntil(now: number) {
+    const { buffered } = video;
+    for (let i = 0; i < buffered.length; i++) {
+      if (buffered.start(i) <= now + 0.1 && buffered.end(i) > now) return buffered.end(i);
+    }
+    return now;
+  }
+
   function renderTime() {
     const finite = Number.isFinite(video.duration) && video.duration > 0;
     const now = pendingSeek ?? video.currentTime;
-    elapsed.textContent = formatTime(now);
-    remaining.textContent = finite ? `-${formatTime(video.duration - now)}` : '';
-    scrubber.disabled = !finite;
     const progress = finite ? now / video.duration : 0;
+    const loaded = finite ? loadedUntil(now) / video.duration : 0;
+    // This runs on every frame of playback, so touch the page only when something would look different.
+    const shown = [formatTime(now), finite ? `-${formatTime(video.duration - now)}` : '', toStep(progress), toStep(loaded)] as const;
+    if (!seekFrame && shown.every((value, i) => value === lastShown[i])) return;
+    lastShown = shown;
+    scrubber.disabled = !finite;
     scrubber.value = String(progress);
-    scrubber.ariaValueText = formatTime(now);
-    mini.style.setProperty('--p', `${progress * 100}%`);
-    ring.firstElementChild!.setAttribute('stroke-dasharray', `${progress} 1`);
-    if (!seekFrame) lineFill.style.width = thumb.style.left = `${progress * 100}%`;
+    elapsed.textContent = scrubber.ariaValueText = shown[0];
+    remaining.textContent = shown[1];
+    bar.style.setProperty('--p', `${shown[2] * 100}%`);
+    bar.style.setProperty('--played', String(shown[2]));
+    bar.style.setProperty('--loaded', `${shown[3] * 100}%`);
+    ring.firstElementChild!.setAttribute('stroke-dasharray', `${shown[2]} 1`);
+    if (!seekFrame) lineFill.style.width = thumb.style.left = `${shown[2] * 100}%`;
+    else lastShown = [];
   }
 
   function renderState() {
@@ -580,13 +628,33 @@ function createControls(video: HTMLVideoElement) {
   const overVideo = () => video.matches('video:hover');
   const idleMs = () => (overBar() ? BAR_IDLE_MS : IDLE_MS);
 
+  /** A hidden bar keeps a sliver of progress over a playing video, or anywhere while loading. Otherwise the picture is left clean. */
+  function tuck() {
+    const playingBelow = !stage.open && !video.paused && overVideo();
+    const loading = bar.classList.contains('loading');
+    bar.classList.toggle('tucked', !bar.classList.contains('visible') && (loading || playingBelow));
+  }
+
+  function renderLoading() {
+    const waiting = video.readyState < HTMLMediaElement.HAVE_FUTURE_DATA && !video.error && !video.ended && (!video.paused || video.seeking);
+    if (waiting && loadingTimer) return;
+    clearTimeout(loadingTimer);
+    loadingTimer = waiting ? window.setTimeout(() => setLoading(true), LOADING_MS) : 0;
+    if (!waiting) setLoading(false);
+  }
+
+  function setLoading(on: boolean) {
+    if (on === bar.classList.contains('loading')) return;
+    bar.classList.toggle('loading', on);
+    tuck();
+  }
+
   function hideAfter(ms: number) {
     clearTimeout(hideTimer);
     hideTimer = window.setTimeout(() => {
       if (drag || scrub || hold?.before || !started || shadow.querySelector('button:focus-visible, input:focus-visible')) return;
       bar.classList.remove('visible');
-      // Still over a playing video: keep a sliver of progress. Anywhere else the picture is left clean.
-      bar.classList.toggle('tucked', !stage.open && !video.paused && overVideo());
+      tuck();
     }, ms);
   }
 
@@ -897,7 +965,10 @@ function createControls(video: HTMLVideoElement) {
   for (const type of ['play', 'pause', 'volumechange', 'ratechange', 'loadedmetadata', 'durationchange', 'emptied']) {
     video.addEventListener(type, renderState);
   }
-  video.addEventListener('timeupdate', renderTime);
+  for (const type of ['timeupdate', 'progress']) video.addEventListener(type, renderTime);
+  for (const type of ['waiting', 'playing', 'canplay', 'play', 'pause', 'seeking', 'seeked', 'ended', 'error', 'emptied']) {
+    video.addEventListener(type, renderLoading);
+  }
   video.textTracks.addEventListener('addtrack', renderState);
 
   // Full screen puts the modal stage over the video, so it stands in for the video's own click and keys.
@@ -919,13 +990,17 @@ function createControls(video: HTMLVideoElement) {
   function setFullscreen(on: boolean) {
     if (on === stage.open) return;
     place(position);
-    if (on) stage.showModal();
-    else stage.close();
+    if (on) {
+      stage.showModal();
+      // Otherwise the play button takes focus, and a focused button keeps the bar from hiding.
+      stage.focus();
+    } else stage.close();
     show();
   }
 
   place(position);
   renderState();
+  renderLoading();
   if (!started) show();
   return { host, setFullscreen, springTo };
 }

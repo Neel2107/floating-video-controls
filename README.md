@@ -8,30 +8,34 @@ It works on every site that uses the browser's own player, such as videos in Git
 
 ## Install
 
-You need Chrome, Edge, Brave, Arc or another Chromium browser, version 125 or later. Firefox and Safari aren't supported.
+You need Chrome, Edge, Brave, Arc or another Chromium browser, version 125 or later. Firefox and Safari aren't supported. It's made for a mouse or trackpad.
 
-### With a userscript manager
+### For humans
+
+**With a userscript manager** (updates itself)
 
 1. Install [Violentmonkey](https://violentmonkey.github.io/) or [Tampermonkey](https://www.tampermonkey.net/).
 2. Open **[floating-video-controls.user.js](https://raw.githubusercontent.com/Neel2107/floating-video-controls/main/dist/floating-video-controls.user.js)** and confirm the install.
 3. Reload any page with a video.
 
-If nothing happens in Chrome, open the manager's page in `chrome://extensions` and turn on **Allow User Scripts**. Updates arrive through the manager.
+If nothing happens in Chrome, open the manager's page in `chrome://extensions` and turn on **Allow User Scripts**.
 
-### As an extension
+**As an extension** (doesn't update itself)
 
-1. [Download this repository](https://github.com/Neel2107/floating-video-controls/archive/refs/heads/main.zip) and unzip it.
+1. [Download this repository](https://github.com/Neel2107/floating-video-controls/archive/refs/heads/main.zip) and unzip it somewhere it can stay.
 2. Open `chrome://extensions` and turn on **Developer mode**.
 3. Choose **Load unpacked** and pick the `dist` folder.
 
-Keep the folder where it is, because the browser loads the extension from there. This way doesn't update itself.
+### For agents
 
-### In Ardia
+Paste this into your coding agent:
 
-```sh
-git clone https://github.com/Neel2107/floating-video-controls
-ardia scripts install floating-video-controls/floating-video-controls.user.ts
+```text
+Install floating-video-controls in my browser by following
+https://raw.githubusercontent.com/Neel2107/floating-video-controls/main/docs/install-for-agents.md
 ```
+
+In Ardia the agent can do all of it. Other browsers ask you to confirm the last step yourself.
 
 ## Use
 
@@ -43,6 +47,8 @@ ardia scripts install floating-video-controls/floating-video-controls.user.ts
 | Seek | Drag the timeline, which grows to fill the bar. |
 | Fast-forward | Press and hold the picture. Slide right to go from 2× to 4×. |
 | Download the video | Right-click it and choose **Save Video As**. |
+
+While a video loads, a soft light runs along the timeline, and the lighter part shows how much is ready to play.
 
 While a video plays, the bar tucks into a thin progress line when your pointer is still, and disappears when it leaves. The bar's position is remembered for each site.
 
