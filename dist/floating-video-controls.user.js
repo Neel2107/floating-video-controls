@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         floating-video-controls
 // @namespace    https://github.com/Neel2107/floating-video-controls
-// @version      1.5.1
+// @version      1.5.2
 // @description  Replaces Chromium's built-in video controls with a small Safari-style bar you can drag anywhere on the video
 // @match        http://*/*
 // @match        https://*/*
@@ -746,7 +746,7 @@ SOFTWARE.
     });
     bar.addEventListener("pointerdown", (event) => {
       if (event.button !== 0 || event.target instanceof HTMLInputElement) return;
-      drag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, fromX: 0, fromY: 0, moving: false };
+      drag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, fromX: 0, fromY: 0, moving: false, byButton: at.side !== 0 };
       trail = [];
       window.addEventListener("pointermove", moveDrag, true);
       window.addEventListener("pointerup", endDrag, true);
@@ -771,17 +771,19 @@ SOFTWARE.
       trail = [...trail.filter((p) => event.timeStamp - p.t < 80), { x: event.clientX, y: event.clientY, t: event.timeStamp }];
       let x = drag.fromX + event.clientX - drag.startX;
       const y = drag.fromY + event.clientY - drag.startY;
-      if (at.side) {
+      if (at.side && drag.byButton) {
         const bounds = area.getBoundingClientRect();
         const pointer = event.clientX - bounds.left;
         if ((at.side < 0 ? pointer : bounds.width - pointer) < UNDOCK_PX) return rest(toPosition(x, y, at.side));
         const held = Math.min(BAR_WIDTH, bounds.width) - BAR_HEIGHT / 2;
+        drag.byButton = false;
         drag.fromX += pointer - (at.side < 0 ? BAR_HEIGHT / 2 : held) - x;
         x = drag.fromX + event.clientX - drag.startX;
         return springTo(toPosition(x, y, 0), 0, 0);
       }
+      if (at.side && sideAt(x, 0) === at.side) return rest(toPosition(x, y, at.side));
       const side = sideAt(x, DOCK_PUSH_PX);
-      if (side) springTo(toPosition(x, y, side), 0, 0);
+      if (side || at.side) springTo(toPosition(x, y, side), 0, 0);
       else rest(toPosition(x, y, 0));
     }
     const sideAt = (x, past) => x < -past ? -1 : x > freeOpen().x + past ? 1 : 0;
@@ -959,12 +961,20 @@ SOFTWARE.
     return { host, setFullscreen, springTo };
   }
   var controls = /* @__PURE__ */ new WeakMap();
+  var hosts = /* @__PURE__ */ new WeakSet();
   function attach(video) {
     if (!video.controls || !video.parentNode || video.getRootNode() !== document) return;
     let entry = controls.get(video);
     if (entry && video.nextSibling === entry.host) return;
-    if (!entry) controls.set(video, entry = createControls(video));
-    if (video.nextElementSibling?.localName === TAG) video.nextElementSibling.remove();
+    const other = video.nextElementSibling;
+    if (other?.localName === TAG) {
+      if (other.shadowRoot && !hosts.has(other)) return;
+      other.remove();
+    }
+    if (!entry) {
+      controls.set(video, entry = createControls(video));
+      hosts.add(entry.host);
+    }
     video.after(entry.host);
     video.setAttribute(MARK, "");
   }

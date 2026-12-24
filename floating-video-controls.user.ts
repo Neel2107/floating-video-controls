@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         floating-video-controls
 // @namespace    https://github.com/Neel2107/floating-video-controls
-// @version      1.5.1
+// @version      1.5.2
 // @description  Replaces Chromium's built-in video controls with a small Safari-style bar you can drag anywhere on the video
 // @match        http://*/*
 // @match        https://*/*
@@ -450,7 +450,7 @@ function createControls(video: HTMLVideoElement) {
   let loadingTimer = 0;
   let frame = 0;
   let started = video.currentTime > 0 || !video.paused;
-  let drag: { pointer: number; startX: number; startY: number; fromX: number; fromY: number; moving: boolean } | null = null;
+  let drag: { pointer: number; startX: number; startY: number; fromX: number; fromY: number; moving: boolean; byButton: boolean } | null = null;
   // The bar rests at `at`; `offset` is how far (px) and how fast (px/s) it is still travelling towards it.
   let at = position;
   let offset = { x: 0, y: 0, vx: 0, vy: 0 };
@@ -797,7 +797,7 @@ function createControls(video: HTMLVideoElement) {
   // Dragging starts anywhere on the bar except the sliders; a press that doesn't move is still a click.
   bar.addEventListener('pointerdown', (event) => {
     if (event.button !== 0 || event.target instanceof HTMLInputElement) return;
-    drag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, fromX: 0, fromY: 0, moving: false };
+    drag = { pointer: event.pointerId, startX: event.clientX, startY: event.clientY, fromX: 0, fromY: 0, moving: false, byButton: at.side !== 0 };
     trail = [];
     // On the window, because a quick flick leaves the bar before the drag threshold is reached.
     window.addEventListener('pointermove', moveDrag, true);
@@ -825,18 +825,21 @@ function createControls(video: HTMLVideoElement) {
     trail = [...trail.filter((p) => event.timeStamp - p.t < 80), { x: event.clientX, y: event.clientY, t: event.timeStamp }];
     let x = drag.fromX + event.clientX - drag.startX;
     const y = drag.fromY + event.clientY - drag.startY;
-    if (at.side) {
+    if (at.side && drag.byButton) {
       const bounds = area.getBoundingClientRect();
       const pointer = event.clientX - bounds.left;
       if ((at.side < 0 ? pointer : bounds.width - pointer) < UNDOCK_PX) return rest(toPosition(x, y, at.side));
       // Open around the pointer: held by its left end coming off the left side, by its right end off the right.
       const held = Math.min(BAR_WIDTH, bounds.width) - BAR_HEIGHT / 2;
+      drag.byButton = false;
       drag.fromX += pointer - (at.side < 0 ? BAR_HEIGHT / 2 : held) - x;
       x = drag.fromX + event.clientX - drag.startX;
       return springTo(toPosition(x, y, 0), 0, 0);
     }
+    // Folded during this drag: the pointer may be far from the button, so go by where the open bar would be.
+    if (at.side && sideAt(x, 0) === at.side) return rest(toPosition(x, y, at.side));
     const side = sideAt(x, DOCK_PUSH_PX);
-    if (side) springTo(toPosition(x, y, side), 0, 0);
+    if (side || at.side) springTo(toPosition(x, y, side), 0, 0);
     else rest(toPosition(x, y, 0));
   }
 
@@ -1038,14 +1041,23 @@ function createControls(video: HTMLVideoElement) {
 }
 
 const controls = new WeakMap<HTMLVideoElement, ReturnType<typeof createControls>>();
+const hosts = new WeakSet<Element>();
 
 function attach(video: HTMLVideoElement) {
   if (!video.controls || !video.parentNode || video.getRootNode() !== document) return;
   let entry = controls.get(video);
   if (entry && video.nextSibling === entry.host) return;
-  if (!entry) controls.set(video, (entry = createControls(video)));
-  // A page restored from a cloned snapshot carries an empty copy of the bar.
-  if (video.nextElementSibling?.localName === TAG) video.nextElementSibling.remove();
+  const other = video.nextElementSibling;
+  if (other?.localName === TAG) {
+    // Another copy of this script got here first, say an installed one on a page that brings its own.
+    if (other.shadowRoot && !hosts.has(other)) return;
+    // A page restored from a cloned snapshot carries an empty copy of the bar.
+    other.remove();
+  }
+  if (!entry) {
+    controls.set(video, (entry = createControls(video)));
+    hosts.add(entry.host);
+  }
   video.after(entry.host);
   video.setAttribute(MARK, '');
 }

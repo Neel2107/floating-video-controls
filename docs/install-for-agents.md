@@ -47,7 +47,7 @@ To update, run the commands again and ask the user to press the reload button on
 ## Rules
 
 - Installing an extension or userscript is the user's to confirm. Don't edit browser profile files, set browser policies or turn off security settings to get around it.
-- Use one route only. Two copies would run at the same time.
+- Use one route only. A second copy does nothing.
 
 ## Finish
 
